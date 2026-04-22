@@ -38,18 +38,20 @@ MLQE will conservatively extend this core. All valid Caml-Light programs remain 
 
 ### 4.1 Quantum Base Types
 
-MLQE extends the Caml-Light type system with four new **primitive type families**, treated as built-ins alongside `int`, `float`, `bool`, and `string`:
+MLQE extends the Caml-Light type system with five new **primitive types**, treated as built-ins alongside `int`, `float`, `bool`, and `string`:
 
 ```ocaml
 qubit        (* A single qubit in a pure state *)
+cline        (* A hardware control line, e.g. XY drive or Z flux line *)
 'n gate      (* A quantum gate operating on n qubits *)
-'n channel    (* A quantum channel / control line on n qubits *)
-'n pulse      (* A pulse-level operation on n channels *)
+'n channel    (* A quantum channel: a CPTP map on n qubits for simulation *)
+'n pulse      (* A pulse-level operation on n control lines *)
 ```
 
 **Remarks:**
-- `qubit` is a *primitive base type* and a *linear* resource: it must be used exactly once in a quantum operation. The type system tracks linearity to prevent implicit cloning (no-cloning theorem) and accidental discarding (no-deleting property).
-- `gate`, `channel`, and `pulse` are all arity-indexed primitive type constructors, hard-wired into the grammar and the initial type environment.
+- `qubit` and `cline` are *primitive base types* and *linear* resources. A `qubit` is the quantum data; a `cline` is the hardware control line that manipulates it.
+- `gate`, `channel`, and `pulse` are **arity-indexed primitive type constructors** (like `list` or `ref` in Caml-Light). The `'n` parameter is a type-level natural number, checked by the type checker.
+- `channel` specifically denotes a **quantum channel** in the sense of quantum information theory (a completely positive trace-preserving map), not a hardware control line. This distinction is crucial for multi-level semantics: channels are used for simulation-level noise modeling, while `cline`s are used for pulse-level device control.
 
 ### 4.2 Qubit Literals and Allocation
 
@@ -96,16 +98,16 @@ qdef noisy_h  = hadamard @ depolarize(0.01)
 
 **Why this syntax?**
 - It mirrors the familiar `type t = Foo of int | Bar` style of Caml-Light.
-- `qdef` is the **single** top-level declaration keyword for gates, channels, and pulses. Expression-level application uses ordinary ML function-call syntax; the type checker distinguishes quantum operations by looking them up in the quantum environment.
+- `qdef` is the **single** top-level declaration keyword for gates, quantum channels, and pulses. Expression-level application uses ordinary ML function-call syntax; the type checker distinguishes quantum operations by looking them up in the quantum environment.
 
-**Quantum expressions** (the right-hand side of `=`) form a small first-class sub-language shared by gates and channels:
+**Quantum expressions** (the right-hand side of `=`) form a small first-class sub-language shared by gates, channels, and pulses:
 
 ```ocaml
 q_expr ::= name
          | q_expr @ q_expr           (* sequential composition *)
          | q_expr * q_expr           (* tensor product *)
          | id                        (* identity *)
-         | name(classical_expr)      (* parameterized gate/channel *)
+         | name(classical_expr)      (* parameterized gate/channel/pulse *)
 ```
 
 This separation lets the compiler extract static circuit structure from definitions without analyzing general function calls.
@@ -273,12 +275,12 @@ When the condition is a `qubit`, the type checker rewrites the branch into a con
 
 ### 4.9 Pulse-Level Control
 
-At the lowest abstraction level, MLQE treats **pulses** as first-class quantum primitives on par with gates and channels. Pulses operate on *channels* (e.g., the XY and Z channels of a superconducting qubit) rather than directly on qubits. They are declared with `qdef` and applied with ordinary function-call syntax:
+At the lowest abstraction level, MLQE treats **pulses** as first-class quantum primitives on par with gates and channels. Pulses operate on **control lines** (`cline`)—e.g., the XY drive line and Z flux line of a superconducting qubit—rather than directly on qubits. They are declared with `qdef` and applied with ordinary function-call syntax:
 
 ```ocaml
-(* Control channels for a superconducting qubit *)
-qdef xy : 1 channel
-qdef z  : 1 channel
+(* Hardware control lines for a superconducting qubit *)
+qdef xy : cline
+qdef z  : cline
 
 (* Pulse primitives *)
 qdef drag of float * float * float : 1 pulse
@@ -286,14 +288,14 @@ qdef gaussian of float * float     : 1 pulse
 qdef square of float * float       : 1 pulse
 ```
 
-A pulse is applied to a channel just as a gate is applied to a qubit:
+A pulse is applied to a control line just as a gate is applied to a qubit:
 
 ```ocaml
-let apply_drag xy_chan =
-  drag (0.5, 0.1, 0.0) xy_chan
+let apply_drag xy_line =
+  drag (0.5, 0.1, 0.0) xy_line
 ```
 
-**Why channels?** In hardware control, a qubit is manipulated through physical control lines (microwave XY, flux Z, etc.). A pulse does not act on the abstract `qubit` type; it acts on the `channel` that drives the qubit. This accurately reflects laboratory practice and allows the compiler to perform hardware-aware scheduling and calibration.
+**Why control lines?** In hardware control, a qubit is manipulated through physical control lines (microwave XY, flux Z, etc.). A pulse is an analog signal sent down a control line; it does not act on the abstract `qubit` type directly. Using a separate `cline` type accurately reflects laboratory practice and allows the compiler to perform hardware-aware scheduling and calibration.
 
 **Pulse composition.** Pulses can be sequenced (`@`) and run in parallel (`*`) just like gates and channels, because they share the same `q_expr` sub-language:
 
@@ -301,7 +303,7 @@ let apply_drag xy_chan =
 qdef xy_plus_z = drag (0.5, 0.1, 0.0) * gaussian (0.3, 0.05)
 ```
 
-**Multi-level translation.** The compiler can lower a high-level gate into calibrated pulses on specific channels:
+**Multi-level translation.** The compiler can lower a high-level gate into calibrated pulses on specific control lines:
 
 ```ocaml
 qdef hadamard : 1 gate
